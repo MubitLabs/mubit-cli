@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  docs-and-hygiene:
+    name: Docs & Contract Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check README hygiene, banned terms, secret shapes, and 3-verb contract
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          readme_path = pathlib.Path("README.md")
+          text = readme_path.read_text(encoding="utf-8")
+          lines = text.splitlines()
+
+          trailing = [i + 1 for i, line in enumerate(lines) if line != line.rstrip(" \t")]
+          assert not trailing, f"Trailing whitespace on README.md lines: {trailing}"
+          assert text.endswith("\n"), "README.md must end with a trailing newline"
+
+          # Verify balanced fenced code blocks
+          fences = [i + 1 for i, line in enumerate(lines) if line.lstrip().startswith("```")]
+          assert len(fences) % 2 == 0, f"Unclosed markdown code fence at lines: {fences}"
+
+          # Verify required 3-verb contract surface & GLOSSARY terms
+          required = [
+              "Documentation: https://docs.mubit.ai",
+              "mbt_<cell>_<key_id>_<secret>",
+              "MUBIT_API_KEY",
+              "MUBIT_WORKSPACE",
+              "Pure Proxy",
+              "mubit-cli exec",
+              "mubit-cli workspace",
+              "reconcile",
+              "mubit-cli unlearn",
+              "mubit-cli status",
+              "Unlearn Certificate",
+              "OOD Gate",
+              "Coreset",
+              "Active Share",
+          ]
+          missing = [item for item in required if item not in text]
+          assert not missing, f"Missing required 3-verb/GLOSSARY entries in README.md: {missing}"
+
+          # Verify zero banned, retired, or brand-leaking terms (case-sensitive for MuBit)
+          assert "MuBit" not in text, "Banned camelCase brand term 'MuBit' present in README.md"
+
+          banned_patterns = [
+              (r"\bmiddleware\b", "middleware"),
+              (r"\blanes?\b", "lane/lanes"),
+              (r"\bprojects?\b", "project/projects"),
+              (r"\bcanar(?:y|ies)\b", "canary/canaries"),
+              (r"\bshadow[\s_-]+shares?\b", "shadow share"),
+              (r"\blessons?\b", "lesson/lessons"),
+              (r"\btrained[\s_-]+models?\b", "trained model(s)"),
+              (r"\bcalibration\b", "calibration"),
+              (r"\bnot_available\b", "not_available"),
+              (r"\bnotavailable\b", "NotAvailable"),
+              (r"/api/cli/v1\b", "/api/cli/v1"),
+              (r"/v2/", "/v2/"),
+              (r"\bmwm_", "mwm_"),
+              (r"\bmw_", "mw_"),
+              (r"\bprj_", "prj_"),
+              (r"\bMUBIT_MANAGEMENT_KEY\b", "MUBIT_MANAGEMENT_KEY"),
+              (r"\bMUBIT_PROJECT\b", "MUBIT_PROJECT"),
+              (r"--console-url\b", "--console-url"),
+              (r"\bmanagement-keys\b", "management-keys"),
+          ]
+          pattern_hits = [
+              label for pat, label in banned_patterns if re.search(pat, text, re.IGNORECASE)
+          ]
+          assert not pattern_hits, f"Banned/retired/non-GLOSSARY terms present in README.md: {pattern_hits}"
+
+          # Verify zero purged 22 stubs, 8 501s, or legacy commands (whitespace-normalized, case-insensitive)
+          normalized = re.sub(r"\s+", " ", text).lower()
+          banned_commands = [
+              "projects ls",
+              "projects list",
+              "projects get",
+              "projects create",
+              "projects rename",
+              "projects delete",
+              "calls ls --task",
+              "calls forget-session",
+              "tasks timeline",
+              "tasks diagnose",
+              "tasks serving",
+              "tasks stop",
+              "tasks history",
+              "tasks settings set",
+              "tasks review",
+              "tasks pause",
+              "tasks resume",
+              "versions ls",
+              "versions list",
+              "versions get",
+              "versions promote",
+              "versions rollback",
+              "versions rollout",
+              "versions export",
+              "versions demote",
+              "imports create",
+              "imports cancel",
+              "providers add",
+              "providers rotate",
+              "providers delete",
+              "lessons ls",
+              "lessons list",
+              "lessons get",
+              "lessons approve",
+              "lessons unapprove",
+              "datasets ls",
+              "evals ls",
+              "evals get",
+              "webhooks ls",
+              "legacy whoami",
+              "legacy orgs",
+              "legacy instances",
+              "mubit-cli legacy",
+              "login --device",
+              "login --no-browser",
+          ]
+          cmd_hits = [
+              cmd for cmd in banned_commands
+              if re.search(rf"(?<![a-z0-9_-]){re.escape(cmd)}(?![a-z0-9_-])", normalized)
+          ]
+          if re.search(r"(?<!tasks )(?<![a-z0-9_-])settings (?:get|set|audit)(?![a-z0-9_-])", normalized):
+              cmd_hits.append("settings get|set|audit")
+          assert not cmd_hits, f"Purged/501/legacy commands present in README.md: {cmd_hits}"
+
+          # Verify no real secret shapes exist in README.md (catch short mbt_ tokens too, allow docs placeholder)
+          assert not re.search(r"nt_live_[A-Za-z0-9_-]{6,}", text), "Found nt_live_ token-shaped string"
+          assert not re.search(r"mbt_(?!<cell>)[A-Za-z0-9_-]{6,}", text), "Found non-placeholder mbt_ key-shaped string"
+          assert not re.search(r"sk-[A-Za-z0-9_-]{12,}", text), "Found provider key-shaped string"
+
+          print("README.md hygiene and 3-verb contract checks passed.")
+          PY
